@@ -21,6 +21,7 @@ from utils.sh_utils import RGB2SH
 from simple_knn._C import distCUDA2
 from utils.graphics_utils import BasicPointCloud
 from utils.general_utils import strip_symmetric, build_scaling_rotation
+from scipy.spatial import cKDTree
 
 try:
     from diff_gaussian_rasterization import SparseGaussianAdam
@@ -146,17 +147,48 @@ class GaussianModel:
         if self.active_sh_degree < self.max_sh_degree:
             self.active_sh_degree += 1
 
-    def create_from_pcd(self, pcd : BasicPointCloud, cam_infos : int, spatial_lr_scale : float):
+    def create_from_pcd(self, pcd : BasicPointCloud, cam_infos : int, spatial_lr_scale : float, pcd_sample_ratio : float = 1.0):
         self.spatial_lr_scale = spatial_lr_scale
-        fused_point_cloud = torch.tensor(np.asarray(pcd.points)).float().cuda()
-        fused_color = RGB2SH(torch.tensor(np.asarray(pcd.colors)).float().cuda())
+        
+        # Convert to numpy arrays
+        points = np.asarray(pcd.points)
+        colors = np.asarray(pcd.colors)
+        
+        # Downsample point cloud if requested
+        if pcd_sample_ratio < 1.0:
+            num_points = len(points)
+            num_samples = max(1, int(num_points * pcd_sample_ratio))
+            indices = np.random.choice(num_points, num_samples, replace=False)
+            points = points[indices]
+            colors = colors[indices]
+            print(f"Downsampled point cloud from {num_points} to {num_samples} points (ratio: {pcd_sample_ratio})")
+        
+        fused_point_cloud = torch.tensor(points).float().cuda()
+        fused_color = RGB2SH(torch.tensor(colors).float().cuda())
         features = torch.zeros((fused_color.shape[0], 3, (self.max_sh_degree + 1) ** 2)).float().cuda()
         features[:, :3, 0 ] = fused_color
         features[:, 3:, 1:] = 0.0
 
         print("Number of points at initialisation : ", fused_point_cloud.shape[0])
 
-        dist2 = torch.clamp_min(distCUDA2(torch.from_numpy(np.asarray(pcd.points)).float().cuda()), 0.0000001)
+        # Try GPU-based KNN first, fall back to CPU-based scipy KDTree
+        try:
+            dist2 = torch.clamp_min(distCUDA2(torch.from_numpy(points).float().cuda()), 0.0000001)
+        except (RuntimeError, MemoryError) as e:
+            error_str = str(e).lower()
+            if "out of memory" in error_str or "cuda" in error_str or "bad_alloc" in error_str:
+                print("GPU out of memory for KNN, using CPU-based KDTree fallback...")
+                torch.cuda.empty_cache()
+                # CPU-based KNN using scipy's cKDTree (memory efficient)
+                tree = cKDTree(points)
+                # Query 4 nearest neighbors (first is the point itself)
+                distances, _ = tree.query(points, k=4)
+                # Average squared distance to 3 nearest neighbors (excluding self)
+                mean_dist2 = np.mean(distances[:, 1:4] ** 2, axis=1)
+                dist2 = torch.clamp_min(torch.from_numpy(mean_dist2).float().cuda(), 0.0000001)
+                print(f"CPU KNN completed for {len(points)} points")
+            else:
+                raise e
         scales = torch.log(torch.sqrt(dist2))[...,None].repeat(1, 3)
         rots = torch.zeros((fused_point_cloud.shape[0], 4), device="cuda")
         rots[:, 0] = 1
