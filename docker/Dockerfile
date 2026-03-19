@@ -88,7 +88,7 @@ RUN pip install --no-cache-dir \
     mediapy
 
 # Clone 3DGS official repository
-RUN git clone --recursive https://github.com/graphdeco-inria/gaussian-splatting.git
+RUN git clone --recursive https://github.com/einsnull/3dgs_for_small_memory_gpu.git /workspace/gaussian-splatting
 
 # Set CUDA architecture (RTX 2060 SUPER = 7.5)
 # Common architectures: RTX 30xx=8.6, RTX 40xx=8.9, A100=8.0
@@ -99,26 +99,17 @@ RUN nvcc --version && \
     echo "CUDA_HOME: ${CUDA_HOME}" && \
     echo "TORCH_CUDA_ARCH_LIST: ${TORCH_CUDA_ARCH_LIST}"
 
-# Switch diff-gaussian-rasterization to main branch (avoid modified version with antialiasing)
-WORKDIR /workspace/gaussian-splatting/submodules/diff-gaussian-rasterization
-RUN git checkout main && git submodule update --init --recursive
-
 # Build simple-knn
 WORKDIR /workspace/gaussian-splatting/submodules/simple-knn
 RUN pip install --no-cache-dir .
 
-# Build diff-gaussian-rasterization (using main branch)
+# Build diff-gaussian-rasterization (with antialiasing support)
 WORKDIR /workspace/gaussian-splatting/submodules/diff-gaussian-rasterization
 RUN pip install --no-cache-dir .
 
 # Build fused-ssim
 WORKDIR /workspace/gaussian-splatting/submodules/fused-ssim
 RUN pip install --no-cache-dir .
-
-# Apply patch: fix gaussian_renderer compatibility with original rasterizer API
-RUN sed -i '/antialiasing=pipe.antialiasing/d' /workspace/gaussian-splatting/gaussian_renderer/__init__.py && \
-    sed -i 's/rendered_image, radii, depth_image = rasterizer(/rendered_image, radii = rasterizer(/g' /workspace/gaussian-splatting/gaussian_renderer/__init__.py && \
-    sed -i '/\"depth\" : depth_image/d' /workspace/gaussian-splatting/gaussian_renderer/__init__.py
 
 # Build SIBR_viewers
 WORKDIR /workspace/gaussian-splatting/SIBR_viewers
