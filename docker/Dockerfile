@@ -103,6 +103,10 @@ RUN nvcc --version && \
 WORKDIR /workspace/gaussian-splatting/submodules/simple-knn
 RUN pip install --no-cache-dir .
 
+# Checkout dr_aa branch for antialiasing support
+WORKDIR /workspace/gaussian-splatting/submodules/diff-gaussian-rasterization
+RUN git fetch origin dr_aa && git checkout dr_aa
+
 # Build diff-gaussian-rasterization (with antialiasing support)
 WORKDIR /workspace/gaussian-splatting/submodules/diff-gaussian-rasterization
 RUN pip install --no-cache-dir .
